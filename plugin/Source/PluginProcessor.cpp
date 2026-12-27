@@ -9,19 +9,22 @@
 */
 
 #include "PluginProcessor.h"
-#include "PluginEditor.h"
-
-#include <mutex>
+#if ! GIN_HEADLESS
+ #include "PluginEditor.h"
+#endif
 
 //==============================================================================
 SIDEngine::SIDEngine (SIDAudioProcessor& p)
     : processor (p)
 {
+    regCache.fill (-1);
 }
 
 void SIDEngine::prepareToPlay (double sampleRate)
 {
+    reset();
     sid.reset();
+    regCache.fill (-1); // the chip has forgotten its registers
     sid.set_chip_model (MOS6581);
     sid.set_sampling_parameters (1022730, SAMPLE_INTERPOLATE, sampleRate);
 }
@@ -67,30 +70,7 @@ void SIDEngine::processBlock (juce::AudioSampleBuffer& buffer, juce::MidiBuffer&
 {
     buffer.clear();
 
-    // Update the filters
-    uint8_t reg;
-
-    reg = parameterIntValue (SIDAudioProcessor::paramCutoff) & 0x7;
-    writeReg (0x15, reg);
-
-    reg = uint8_t (parameterIntValue (SIDAudioProcessor::paramCutoff) >> 3);
-    writeReg (0x16, reg);
-
-    reg = uint8_t (parameterIntValue (SIDAudioProcessor::paramReso) << 4 |
-                   parameterIntValue (SIDAudioProcessor::paramFilter3) << 2 |
-                   parameterIntValue (SIDAudioProcessor::paramFilter2) << 1 |
-                   parameterIntValue (SIDAudioProcessor::paramFilter1) << 0);
-
-    writeReg (0x17, reg);
-
-    reg = uint8_t ((parameterIntValue (SIDAudioProcessor::paramOutput3) ? 0 : 1) << 7 |
-                    parameterIntValue(SIDAudioProcessor::paramHP) << 6 |
-                    parameterIntValue(SIDAudioProcessor::paramBP) << 5 |
-                    parameterIntValue(SIDAudioProcessor::paramLP) << 4 |
-                    parameterIntValue (SIDAudioProcessor::paramVol));
-
-    writeReg (0x18, reg);
-
+    updateFilter();
     updateOscs (lastNote);
 
     int done = 0;
@@ -106,17 +86,21 @@ void SIDEngine::processBlock (juce::AudioSampleBuffer& buffer, juce::MidiBuffer&
 
         if (msg.isNoteOn())
         {
-            noteQueue.add (msg.getNoteNumber());
+            addNote (msg.getNoteNumber());
             velocity = msg.getVelocity();
         }
         else if (msg.isNoteOff())
         {
-            noteQueue.removeFirstMatchingValue (msg.getNoteNumber());
+            removeNote (msg.getNoteNumber());
         }
         else if (msg.isAllNotesOff())
         {
-            noteQueue.clear();
+            numNotes = 0;
             pitchBend = 0;
+        }
+        else if (msg.isAllSoundOff())
+        {
+            silence();
         }
         else if (msg.isPitchWheel())
         {
@@ -124,7 +108,7 @@ void SIDEngine::processBlock (juce::AudioSampleBuffer& buffer, juce::MidiBuffer&
             pitchBend = (msg.getPitchWheelValue() - 8192) / 8192.0f * 2;
         }
 
-        const int curNote = noteQueue.size() > 0 ? noteQueue.getLast() : -1;
+        const int curNote = getTopNote();
 
         if (updateBend)
         {
@@ -162,6 +146,33 @@ void SIDEngine::processBlock (juce::AudioSampleBuffer& buffer, juce::MidiBuffer&
 
     int numSamples = buffer.getNumSamples();
     runUntil (done, buffer, numSamples);
+}
+
+void SIDEngine::updateFilter()
+{
+    // Update the filters
+    uint8_t reg;
+
+    reg = parameterIntValue (SIDAudioProcessor::paramCutoff) & 0x7;
+    writeReg (0x15, reg);
+
+    reg = uint8_t (parameterIntValue (SIDAudioProcessor::paramCutoff) >> 3);
+    writeReg (0x16, reg);
+
+    reg = uint8_t (parameterIntValue (SIDAudioProcessor::paramReso) << 4 |
+                   parameterIntValue (SIDAudioProcessor::paramFilter3) << 2 |
+                   parameterIntValue (SIDAudioProcessor::paramFilter2) << 1 |
+                   parameterIntValue (SIDAudioProcessor::paramFilter1) << 0);
+
+    writeReg (0x17, reg);
+
+    reg = uint8_t ((parameterIntValue (SIDAudioProcessor::paramOutput3) ? 0 : 1) << 7 |
+                    parameterIntValue(SIDAudioProcessor::paramHP) << 6 |
+                    parameterIntValue(SIDAudioProcessor::paramBP) << 5 |
+                    parameterIntValue(SIDAudioProcessor::paramLP) << 4 |
+                    parameterIntValue (SIDAudioProcessor::paramVol));
+
+    writeReg (0x18, reg);
 }
 
 void SIDEngine::updateOscs (int curNote)
@@ -286,45 +297,16 @@ void SIDEngine::updateOscs (int curNote)
 
 void SIDEngine::writeReg (uint8_t reg, uint8_t value)
 {
-    auto itr = regCache.find (reg);
-    if (itr == regCache.end())
-    {
-        regCache[reg] = value;
-        sid.write (reg, value);
-    }
-    else if (itr->second != value)
-    {
-        regCache[reg] = value;
-        sid.write (reg, value);
-    }
+    if (regCache[reg] == value)
+        return;
+
+    regCache[reg] = value;
+    sid.write (reg, value);
 }
 
 void SIDEngine::prepareBlock (juce::AudioSampleBuffer& buffer)
 {
-    // Update the filters
-    uint8_t reg;
-
-    reg = parameterIntValue (SIDAudioProcessor::paramCutoff) & 0x7;
-    writeReg (0x15, reg);
-
-    reg = uint8_t (parameterIntValue (SIDAudioProcessor::paramCutoff) >> 3);
-    writeReg (0x16, reg);
-
-    reg = uint8_t (parameterIntValue (SIDAudioProcessor::paramReso) << 4 |
-                   parameterIntValue (SIDAudioProcessor::paramFilter3) << 2 |
-                   parameterIntValue (SIDAudioProcessor::paramFilter2) << 1 |
-                   parameterIntValue (SIDAudioProcessor::paramFilter1) << 0);
-
-    writeReg (0x17, reg);
-
-    reg = uint8_t ((parameterIntValue (SIDAudioProcessor::paramOutput3) ? 0 : 1) << 7 |
-                    parameterIntValue(SIDAudioProcessor::paramHP) << 6 |
-                    parameterIntValue(SIDAudioProcessor::paramBP) << 5 |
-                    parameterIntValue(SIDAudioProcessor::paramLP) << 4 |
-                    parameterIntValue (SIDAudioProcessor::paramVol));
-
-    writeReg (0x18, reg);
-
+    updateFilter();
     updateOscs (lastNote);
 
     int done = 0;
@@ -333,7 +315,46 @@ void SIDEngine::prepareBlock (juce::AudioSampleBuffer& buffer)
 
 void SIDEngine::reset()
 {
-    sid.reset();
+    silence();
+    pitchBend = 0;
+}
+
+/** Ends all sound at once. The chip's filter and volume stay: switched off and on, they make a thump. */
+void SIDEngine::silence()
+{
+    sid.reset_voices();
+    std::fill_n (regCache.begin(), 0x15, -1); // the chip has forgotten these registers
+    numNotes = 0;
+    lastNote = -1;
+}
+
+/** Keeps only the key that sounds, if there is one. */
+void SIDEngine::forgetWaitingNotes()
+{
+    if (numNotes > 1)
+    {
+        noteQueue[0] = getTopNote();
+        numNotes = 1;
+    }
+}
+
+void SIDEngine::addNote (int note)
+{
+    if (numNotes == int (noteQueue.size()))
+        removeNote (noteQueue[0]);
+
+    noteQueue[size_t (numNotes++)] = note;
+}
+
+void SIDEngine::removeNote (int note)
+{
+    const auto end = noteQueue.begin() + numNotes;
+    const auto found = std::find (noteQueue.begin(), end, note);
+    if (found == end)
+        return;
+
+    std::move (found + 1, end, found);
+    numNotes--;
 }
 
 void SIDEngine::handleMessage (const juce::MidiMessage& msg)
@@ -342,22 +363,26 @@ void SIDEngine::handleMessage (const juce::MidiMessage& msg)
 
     if (msg.isNoteOn())
     {
-        noteQueue.add (msg.getNoteNumber());
+        addNote (msg.getNoteNumber());
     }
     else if (msg.isNoteOff())
     {
-        noteQueue.removeFirstMatchingValue (msg.getNoteNumber());
+        removeNote (msg.getNoteNumber());
     }
     else if (msg.isAllNotesOff())
     {
-        noteQueue.clear();
+        numNotes = 0;
+    }
+    else if (msg.isAllSoundOff())
+    {
+        silence();
     }
     else if (msg.isPitchWheel())
     {
         updateBend = true;
         pitchBend = (msg.getPitchWheelValue() - 8192) / 8192.0f * 2;
     }
-    const int curNote = noteQueue.size() > 0 ? noteQueue.getLast() : -1;
+    const int curNote = getTopNote();
 
     if (updateBend)
     {
@@ -579,35 +604,13 @@ static gin::ProcessorOptions createProcessorOptions()
 {
     return gin::ProcessorOptions()
         .withAdditionalCredits ({"Dag Lem"})
-        .withMidiLearn();
-}
-
-// If the shared CrashReporter is installed, launch it once per process (on the
-// first plugin instance) so it can scan and upload any crash from last session.
-static void launchCrashReporterOnce()
-{
-    static std::once_flag flag;
-    std::call_once (flag, []
-    {
-       #if JUCE_MAC
-        juce::File app ("/Library/Application Support/Rabien Software/Crash Reporter/CrashReporter.app");
-       #elif JUCE_WINDOWS
-        auto app = juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory)
-                       .getChildFile ("Rabien Software").getChildFile ("Crash Reporter").getChildFile ("CrashReporter.exe");
-       #else
-        juce::File app;
-       #endif
-
-        if (app.exists())
-            juce::Process::openDocument (app.getFullPathName(), {});
-    });
+        .withoutUpdateChecker()
+        .withoutNewsChecker();
 }
 
 SIDAudioProcessor::SIDAudioProcessor()
-    : gin::Processor (false, createProcessorOptions())
+    : gin::Processor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::mono(), true), false, createProcessorOptions())
 {
-    launchCrashReporterOnce();
-
     auto cutoffTextFunction = [this] (const gin::Parameter&, float userValue) -> juce::String
     {
         return juce::String::formatted ("%d Hz", sids[0]->regToCutoff (reg16 (userValue)));
@@ -672,6 +675,8 @@ void SIDAudioProcessor::prepareToPlay (double sampleRate, int)
         p->prepareToPlay (sampleRate);
 
     outputFilter.setCoefficients (juce::IIRCoefficients::makeHighPass (sampleRate, 10));
+    outputFilter.reset();
+    nextVoice = 0;
 }
 
 void SIDAudioProcessor::releaseResources()
@@ -682,6 +687,8 @@ void SIDAudioProcessor::reset()
 {
     for (auto p : sids)
         p->reset();
+
+    nextVoice = 0;
 }
 
 void SIDAudioProcessor::processBlock (juce::AudioSampleBuffer& buffer, juce::MidiBuffer& midi)
@@ -689,18 +696,30 @@ void SIDAudioProcessor::processBlock (juce::AudioSampleBuffer& buffer, juce::Mid
     int numSamples = buffer.getNumSamples();
     buffer.clear();
 
-    if (midiLearn)
-        midiLearn->processBlock (midi, numSamples);
-
    #if JUCE_IOS
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
    #endif
 
     int voices = parameterIntValue (paramVoices);
+    if (voices != activeVoices)
+    {
+        // Engines out of use get no note off
+        for (int i = voices; i < activeVoices; i++)
+            sids[i]->silence();
+
+        // Only one voice alone keeps more than one key
+        if (activeVoices == 1)
+            sids[0]->forgetWaitingNotes();
+
+        activeVoices = voices;
+    }
 
     if (voices == 1)
     {
         sids[0]->processBlock (buffer, midi);
+
+        for (auto p : sids)
+            p->setPitchBend (sids[0]->getPitchBend());
     }
     else
     {
@@ -726,7 +745,7 @@ void SIDAudioProcessor::processBlock (juce::AudioSampleBuffer& buffer, juce::Mid
                 if (auto voice = findVoiceForNote (msg.getNoteNumber()))
                     voice->handleMessage (msg);
             }
-            else if (msg.isAllNotesOff())
+            else if (msg.isAllNotesOff() || msg.isAllSoundOff())
             {
                 for (int i = 0; i < voices; i++)
                     sids[i]->handleMessage (msg);
@@ -735,6 +754,9 @@ void SIDAudioProcessor::processBlock (juce::AudioSampleBuffer& buffer, juce::Mid
             {
                 for (int i = 0; i < voices; i++)
                     sids[i]->handleMessage (msg);
+
+                for (int i = voices; i < sids.size(); i++)
+                    sids[i]->setPitchBend (sids[0]->getPitchBend());
             }
         }
 
@@ -752,7 +774,7 @@ void SIDAudioProcessor::runUntil (int& done, juce::AudioSampleBuffer& buffer, in
 {
     int todo = std::min (pos, buffer.getNumSamples()) - done;
 
-    int voices = parameterIntValue (paramVoices);
+    int voices = activeVoices;
     for (int i = 0; i < voices; i++)
     {
         int doneCopy = done;
@@ -764,7 +786,7 @@ void SIDAudioProcessor::runUntil (int& done, juce::AudioSampleBuffer& buffer, in
 
 SIDEngine* SIDAudioProcessor::findFreeVoice()
 {
-    int voices = parameterIntValue (paramVoices);
+    int voices = activeVoices;
     for (int i = 0; i < voices; i++)
     {
         int vidx = (nextVoice + i) % voices;
@@ -779,7 +801,7 @@ SIDEngine* SIDAudioProcessor::findFreeVoice()
 
 SIDEngine* SIDAudioProcessor::findVoiceForNote (int note)
 {
-    int voices = parameterIntValue (paramVoices);
+    int voices = activeVoices;
     for (int i = 0; i < voices; i++)
         if (sids[i]->getNote() == note)
             return sids[i];
@@ -788,6 +810,11 @@ SIDEngine* SIDAudioProcessor::findVoiceForNote (int note)
 }
 
 //==============================================================================
+bool SIDAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::mono();
+}
+
 bool SIDAudioProcessor::hasEditor() const
 {
     return true;
@@ -795,7 +822,11 @@ bool SIDAudioProcessor::hasEditor() const
 
 juce::AudioProcessorEditor* SIDAudioProcessor::createEditor()
 {
+   #if GIN_HEADLESS
+    return nullptr;
+   #else
     return new SIDAudioProcessorEditor (*this);
+   #endif
 }
 
 //==============================================================================

@@ -69,11 +69,16 @@ void SID::set_chip_model(chip_model model)
 // ----------------------------------------------------------------------------
 // SID reset.
 // ----------------------------------------------------------------------------
-void SID::reset()
+void SID::reset_voices()
 {
   for (int i = 0; i < 3; i++) {
     voice[i].reset();
   }
+}
+
+void SID::reset()
+{
+  reset_voices();
   filter.reset();
   extfilt.reset();
 

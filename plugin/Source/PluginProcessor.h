@@ -28,11 +28,20 @@ public:
     void runUntil (int& done, juce::AudioSampleBuffer& buffer, int pos);
 
     int getNote()               { return lastNote;              }
+    float getPitchBend()        { return pitchBend;             }
+    void setPitchBend (float b) { pitchBend = b;                }
     int regToCutoff (reg16 val) { return sid.regToCutoff (val); }
 
     void reset();
+    void silence();
+    void forgetWaitingNotes();
 
 private:
+    void addNote (int note);
+    void removeNote (int note);
+    int getTopNote() const      { return numNotes > 0 ? noteQueue[size_t (numNotes - 1)] : -1; }
+    void updateFilter();
+
     int parameterIntValue (const juce::String& uid);
     float parameterValue (const juce::String& uid);
     bool parameterBoolValue (const juce::String& uid);
@@ -44,11 +53,12 @@ private:
     int lastNote = -1;
     int velocity = 0;
     float pitchBend = 0;
-    juce::Array<int> noteQueue;
+    std::array<int, 128> noteQueue {};  // held keys, the newest last
+    int numNotes = 0;
 
     SID sid;
 
-    std::map<uint8_t, uint8_t> regCache;
+    std::array<int, 32> regCache;       // -1 if not written since the last reset
 };
 
 //==============================================================================
@@ -71,6 +81,7 @@ public:
 
     void reset() override;
     void processBlock (juce::AudioSampleBuffer&, juce::MidiBuffer&) override;
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
 
     //==============================================================================
     juce::AudioProcessorEditor* createEditor() override;
@@ -129,6 +140,7 @@ private:
 
     juce::OwnedArray<SIDEngine> sids;
     int nextVoice = 0;
+    int activeVoices = 1;
 
     juce::IIRFilter outputFilter;
 

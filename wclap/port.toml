@@ -1,0 +1,26 @@
+title = "SID"
+description = "Synthesizer that emulates the SID sound chip, with up to eight chips at once"
+authors = ["Roland Rabien"]
+license = "GPL-3.0-only"
+homepage = "https://socalabs.com/"
+
+[upstream]
+repository = "https://github.com/FigBug/SID"
+commit = "294983d256402ef72a1b057d18fb7785c126d4ac"
+changes = "Built for WebAssembly, with the editor as a separate web module, own icons, notes that always end, and without MIDI learn and update checks."
+
+[[component]]
+name = "Fonts Barlow and Inter"
+license = "OFL-1.1"
+url = "https://github.com/jpt/barlow"
+copyright = ["Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)", "Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)"]
+paths = ["modules/gin/modules/gin_plugin/lookandfeel/gin_resources.cpp"]
+notice = ["kit:licenses/fonts/OFL-1.1.txt"]
+
+[[component]]
+name = "reSID 0.16"
+license = "GPL-2.0-or-later"
+copyright = ["Copyright (C) 2004 Dag Lem <resid@nimrod.no>"]
+note = "changed: ends all sound at once"
+paths = ["plugin/Source/3rdparty/resid-0.16"]
+notice = ["plugin/Source/3rdparty/resid-0.16/COPYING"]

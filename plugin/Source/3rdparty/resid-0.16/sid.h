@@ -47,6 +47,8 @@ public:
   void clock(cycle_count delta_t);
   int clock(cycle_count& delta_t, short* buf, int n, int interleave = 1);
   void reset();
+  // Ends all sound; the filters and their registers stay as they are.
+  void reset_voices();
   
   // Read/write registers.
   reg8 read(reg8 offset);
