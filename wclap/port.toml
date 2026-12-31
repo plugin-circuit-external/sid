@@ -24,3 +24,17 @@ copyright = ["Copyright (C) 2004 Dag Lem <resid@nimrod.no>"]
 note = "changed: ends all sound at once"
 paths = ["plugin/Source/3rdparty/resid-0.16"]
 notice = ["plugin/Source/3rdparty/resid-0.16/COPYING"]
+
+[[component]]
+name = "dRowAudio: triggered scope"
+license = "MIT"
+copyright = ["Copyright 2004-13 by dRowAudio"]
+paths = ["modules/gin/modules/gin_dsp/components/gin_triggeredscope.h", "modules/gin/modules/gin_dsp/components/gin_triggeredscope.cpp"]
+notice = ["kit:licenses/MIT.txt"]
+
+[[component]]
+name = "AHEasing"
+license = "WTFPL"
+copyright = ["Copyright (c) 2011, Auerhaus Development, LLC"]
+paths = ["modules/gin/modules/gin/utilities/gin_easing.h"]
+notice = ["modules/gin/modules/gin/utilities/gin_easing.h"]
